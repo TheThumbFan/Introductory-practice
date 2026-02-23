@@ -1,0 +1,569 @@
+using System;
+using System.Collections.Generic;
+using System.Windows.Forms;
+using Програма;
+
+namespace Програма
+{
+    public partial class Form1 : Form
+    {
+        public List<TaskModel> Tasks { get; set; } = new List<TaskModel>();
+        private List<TaskModel> archivedTasks = new List<TaskModel>();
+        public Form1()
+        {
+            InitializeComponent();
+
+            // Завантаження даних з файлів при запуску
+            Tasks = TaskStorage.LoadTasks();
+            archivedTasks = TaskStorage.LoadArchivedTasks();
+            this.FormClosing += Form1_FormClosing;
+        }
+        // Збереження записів перед закриттям програмного модуля
+        private void Form1_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            TaskStorage.SaveTasks(Tasks);
+        }
+        // Меню "Довідка"
+        private void ДовідкаToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            HelpForm helpForm = new HelpForm();
+            helpForm.Show();
+        }
+        // Створити запис
+        private void button1_Click(object sender, EventArgs e)
+        {
+            FormCreateTask createForm = new FormCreateTask(this);
+            createForm.Show();
+        }
+        // Перегляд та управління записами
+        private void buttonViewTasks_Click(object sender, EventArgs e)
+        {
+            FormViewTasks viewForm = new FormViewTasks(Tasks, this);
+            viewForm.Show();
+        }
+        private void buttonArchive_Click(object sender, EventArgs e)
+        {
+            FormArchiveTasks archiveForm = new FormArchiveTasks(archivedTasks, Tasks);
+            archiveForm.Show();
+        }
+        // Архівування записів
+        public void ArchiveTask(TaskModel task)
+        {
+            archivedTasks.Add(task);
+        }
+        // Вихід з програмного модуля
+        private void toolStripButton2_Click(object sender, EventArgs e)
+        {
+            Application.Exit();
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Програма;
+
+namespace Програма
+{
+    public partial class FormArchiveTasks : Form
+    {
+        private List<TaskModel> archivedTasks;
+        private List<TaskModel> mainTasks;
+        public FormArchiveTasks()
+        {
+        }
+        public FormArchiveTasks(List<TaskModel> archivedTasks, List<TaskModel> mainTasks)
+        {
+            InitializeComponent();
+            this.archivedTasks = archivedTasks;
+            this.mainTasks = mainTasks;
+
+            LoadArchivedTasks();
+        }
+        private void LoadArchivedTasks()
+        {
+            listBoxTasks.Items.Clear();
+            foreach (var task in archivedTasks)
+            {
+                listBoxTasks.Items.Add(task);
+            }
+        }
+        // Реалізація відновлення запису
+        private void buttonRestore_Click(object sender, EventArgs e)
+        {
+            int selectedIndex = listBoxTasks.SelectedIndex;
+            if (selectedIndex >= 0 && selectedIndex < archivedTasks.Count)
+            {
+                var selectedTask = archivedTasks[selectedIndex];
+
+                DateTime newDeadline = CreateNewDeadline();
+                if (newDeadline == DateTime.MinValue)
+                return;
+                DateTime currentDate = DateTime.Now.Date;
+                DateTime selectedDate = newDeadline.Date;
+                if (selectedDate < currentDate)
+                {
+                    MessageBox.Show("Неможливо обрати дедлайном дату яка вже вийшла", "Помилка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                selectedTask.IsCompleted = false;
+                selectedTask.Deadline = newDeadline;
+
+                archivedTasks.RemoveAt(selectedIndex);
+                mainTasks.Add(selectedTask);
+                mainTasks = mainTasks.OrderBy(t => t.Deadline).ToList();
+                TaskStorage.SaveTasks(mainTasks);
+                TaskStorage.SaveArchivedTasks(archivedTasks);
+                MessageBox.Show("Запис відновлено");
+
+                LoadArchivedTasks();
+            }
+            else
+            {
+                MessageBox.Show("Оберіть запис для відновлення");
+            }
+        }
+    private DateTime CreateNewDeadline()
+    {
+        using (var form = new Form())
+        {
+            var datePicker = new DateTimePicker { Value = DateTime.Now, Dock = DockStyle.Top };
+            var btnOK = new Button { Text = "Ok", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
+            form.Controls.Add(datePicker);
+            form.Controls.Add(btnOK);
+            form.StartPosition = FormStartPosition.CenterParent;
+            form.FormBorderStyle = FormBorderStyle.FixedDialog;
+            form.MinimizeBox = false;
+            form.MaximizeBox = false;
+            form.AcceptButton = btnOK;
+            var result = form.ShowDialog();
+            return result == DialogResult.OK ? datePicker.Value : DateTime.MinValue;
+        }
+    }
+        // Остаточне видалення запису з архіву
+        private void button_Delete_Click(object sender, EventArgs e)
+        {
+            if (listBoxTasks.SelectedItem is TaskModel selectedTask)
+            {
+                var result = MessageBox.Show("Ви впевнені, що хочете видалити цей запис з архіву?", "Підтвердження", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (result == DialogResult.Yes)
+                {
+                    archivedTasks.Remove(selectedTask);
+                    TaskStorage.SaveArchivedTasks(archivedTasks);
+                    LoadArchivedTasks();
+                }
+            }
+            else
+            {
+                MessageBox.Show("Оберіть запис для видалення", "Попередження", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Програма;
+
+namespace Програма
+{
+    public partial class FormCreateTask : Form
+    {
+        private Form1 mainForm;
+        public FormCreateTask(Form1 form)
+        {
+            InitializeComponent();
+            mainForm = form;
+            buttonSave.Enabled = false;
+            textBoxTitle.TextChanged += CheckFormFields;
+        }
+        private void CheckFormFields(object sender, EventArgs e)
+        {
+            bool isTitleFilled = !string.IsNullOrWhiteSpace(textBoxTitle.Text);
+            buttonSave.Enabled = isTitleFilled;
+        }
+        private void buttonSave_Click(object sender, EventArgs e)
+        {
+            DateTime selectedDate = dateTimePickerDeadline.Value.Date;
+            DateTime currentDate = DateTime.Now.Date;
+            if (selectedDate < currentDate)
+            {
+                MessageBox.Show("Неможливо обрати дедлайном дату яка вже вийшла.", "Попередження", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            TaskModel task = new TaskModel()
+            {
+                Title = textBoxTitle.Text,
+                Deadline = dateTimePickerDeadline.Value
+            };
+            mainForm.Tasks.Add(task);
+            TaskStorage.SaveTasks(mainForm.Tasks);
+            this.Close();
+        }
+        private void FormCreateTask_Load(object sender, EventArgs e)
+        {
+
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Програма;
+
+namespace Програма
+{
+    public partial class FormEditTask : Form
+    {
+        private TaskModel task;
+
+        public FormEditTask(TaskModel tasktoEdit)
+        {
+            InitializeComponent();
+            this.task = tasktoEdit;
+
+            textBoxTitle.Text = task.Title;
+            dateTimePickerDeadline.Value = task.Deadline;
+            textBoxTitle.TextChanged += CheckFormFields;
+        }
+        private void CheckFormFields(object sender, EventArgs e)
+        {
+            bool isTitleFilled = !string.IsNullOrWhiteSpace(textBoxTitle.Text);
+            buttonSave.Enabled = isTitleFilled;
+        }
+        private void buttonSave_Click(object sender, EventArgs e)
+        {
+            DateTime selectedDate = dateTimePickerDeadline.Value.Date;
+            DateTime currentDate = DateTime.Now.Date;
+            if (selectedDate < currentDate)
+            {
+                MessageBox.Show("Неможливо обирати дедлайном дату яка вже вийшла.", "Помилка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            task.Title = textBoxTitle.Text;
+            task.Deadline = dateTimePickerDeadline.Value;
+
+            this.DialogResult = DialogResult.OK;
+            this.Close();
+        }
+        private void buttonCancel_Click(object sender, EventArgs e)
+        {
+            this.DialogResult = DialogResult.Cancel;
+            this.Close();
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text.Json;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Програма;
+
+namespace Програма
+{
+    public partial class FormViewTasks : Form
+    {
+        private Form1 mainForm;
+        private List<TaskModel> tasks;
+        private DateTime currentDate = DateTime.Now.Date;
+        public FormViewTasks(List<TaskModel> tasks, Form1 form)
+        {
+            InitializeComponent();
+            this.mainForm = form;
+            this.tasks = tasks;
+
+            listBox1.DrawMode = DrawMode.OwnerDrawFixed;
+            listBox1.DrawItem += listBox1_DrawItem;
+            listBox1.DoubleClick += listBox1_DoubleClick;
+            LoadTasksToListBox();
+        }
+        private void LoadTasksToListBox()
+        {
+            listBox1.Items.Clear();
+            foreach (var task in tasks)
+            {
+                listBox1.Items.Add(task);
+            }
+        }
+        private void listBox1_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= listBox1.Items.Count)
+                return;
+
+            var item = listBox1.Items[e.Index];
+            e.DrawBackground();
+
+            if (item is TaskModel task)
+            {
+                Color color = task.Deadline < currentDate ? Color.Red : Color.Black;
+                using (Brush brush = new SolidBrush(color))
+                {
+                    string statusText = task.IsCompleted ? "Виконано" : "";
+                    string categoryText = !string.IsNullOrEmpty(task.Category) ? $"[{task.Category}] " : "";
+                    string displayText = $"{statusText}{categoryText}{task.Title} — до {task.Deadline:dd.MM.yyyy}";
+                    e.Graphics.DrawString(displayText, e.Font, brush, e.Bounds);
+                }
+            }
+
+            e.DrawFocusRectangle();
+        }
+        private void listBox1_DoubleClick(object sender, EventArgs e)
+        {
+            if (listBox1.SelectedItem is TaskModel selectedTask)
+            {
+                selectedTask.IsCompleted = !selectedTask.IsCompleted;
+                if (selectedTask.IsCompleted)
+                {
+                    tasks.Remove(selectedTask);
+                    mainForm.ArchiveTask(selectedTask);
+                }
+                LoadTasksToListBox();
+            }
+        }
+        private void buttonDelete_Click_Click(object sender, EventArgs e)
+        {
+            if (listBox1.SelectedItem is TaskModel selectedTask)
+            {
+                var result = MessageBox.Show("Ви впевнені, що хочете видалити завдання?", "Підтвердження", MessageBoxButtons.YesNo);
+                if (result == DialogResult.Yes)
+                {
+                    tasks.Remove(selectedTask);
+                    LoadTasksToListBox();
+                }
+            }
+        }
+        private void buttonEdit_Click_Click(object sender, EventArgs e)
+        {
+            if (listBox1.SelectedItem is TaskModel selectedTask)
+            {
+                FormEditTask editor = new FormEditTask(selectedTask);
+                var result = editor.ShowDialog();
+                if (result == DialogResult.OK)
+                {
+                    LoadTasksToListBox();
+                }
+            }
+        }
+        private void buttonApplyFilter_Click(object sender, EventArgs e)
+        {
+            FilterTasks();
+        }
+        private void FilterTasks()
+        {
+            listBox1.Items.Clear();
+            string selectedFilter = comboBoxFilter.SelectedItem?.ToString();
+            if (string.IsNullOrEmpty(selectedFilter)) return;
+
+            List<TaskModel> filteredTasks = new List<TaskModel>(tasks);
+
+            switch (selectedFilter)
+            {
+                case "Всі завдання":
+                    break;
+                case "В процесі":
+                    filteredTasks = filteredTasks
+                        .Where(t => !t.IsCompleted && t.Deadline >= currentDate)
+                        .ToList();
+                    break;
+                case "Невиконані":
+                    filteredTasks = filteredTasks
+                        .Where(t => !t.IsCompleted && t.Deadline < currentDate)
+                        .ToList();
+                    break;
+                case "Виконані":
+                    filteredTasks = filteredTasks.Where(t => t.IsCompleted).ToList();
+                    break;
+            }
+            switch (selectedFilter)
+            {
+                case "За датою (найближчі)":
+                    filteredTasks = filteredTasks.OrderBy(t => t.Deadline).ToList();
+                    break;
+                case "За датою (найдальші)":
+                    filteredTasks = filteredTasks.OrderByDescending(t => t.Deadline).ToList();
+                    break;
+                case "За алфавітом (А-Я)":
+                    filteredTasks = filteredTasks.OrderBy(t => t.Title).ToList();
+                    break;
+                case "За алфавітом (Я-А)":
+                    filteredTasks = filteredTasks.OrderByDescending(t => t.Title).ToList();
+                    break;
+            }
+
+            foreach (var task in filteredTasks)
+            {
+                listBox1.Items.Add(task);
+            }
+        }
+
+        private void listBox1_SelectedIndexChanged(object sender, EventArgs e)
+        {
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace Програма
+{
+    public partial class HelpForm : Form
+    {
+        private Label labelInfo;
+        public HelpForm()
+        {
+            this.Text = "Про програму/Керівництво користувача";
+            this.Size = new Size(1340, 450);
+            labelInfo = new Label();
+            labelInfo.Text = "Версія: 1.0\n" +
+                "Розробник: Мельниченко Владислав\n" +
+                "Керівництво користувача\n" +
+                "1. Створення запису:\n" +
+                "- Натисніть 'Створення запису'.\n" +
+                "- Введіть назву (можливо і опис) та оберіть дедлайн (не можна обирати минулі дати)\n" +
+                "- Після цього натисніть кнопку 'Зберегти'\n" +
+                "2. Перегляд та управління записами:\n" +
+                "- Натисніть кнопку 'Перегляд та управління записами'\n" +
+                "- Список записів має кольорове маркування:\n" +
+                "Червоний - Невиконані\n" +
+                "Чорний - В процесі\n" +
+                "В меню 'Перегляд та управління записами' також можна натиснути кнопку 'Видалити запис', після підтвердження дії запис зникне\n" +
+                "В меню 'Перегляд та управління записами' при натисканні кнопки 'Редагувати запис', можна змінити дані. після зміни дедлайну або змісту запису програма збереже ваші зміни\n" +
+                "При подвійному натисканні по запису він буде зарахований програмним модулем як виконаний та переміститься в архів\n" +
+                "3. Фільтрація та категоризація записів:\n" +
+                "- Знаходиться в меню 'Перегляд та управління записами'\n" +
+                "- Ви можете обрати фільтр зі списку та натиснути кнопку 'Фільтрувати', після чого завдання буде відфільтровано за показником який ви обрали\n" +
+                "4. Архівація завдань:\n" +
+                "- Завершені завдання автоматично переходять до архіву, користувач може натиснути кнопку 'Відновити', щоб запис повернувся в меню 'Перегляд та управління записами'\n" +
+                "- Користувач може видалити запис з архіву\n" +
+                "5. Вихід\n" +
+                "Знаходиться на верхній панелі користувача (Трохи правіше від 'Довідки', при натисканні завершує роботу програмного модуля)";
+            labelInfo.AutoSize = true;
+            this.Controls.Add(labelInfo);
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Програма
+{
+    public class TaskModel
+    {
+        public string Title { get; set; }
+        public string Category { get; set; }
+        public DateTime Deadline { get; set; }
+        public bool IsCompleted { get; set; }
+        public override string ToString()
+        {
+            return $"{Title} — до {Deadline:dd.MM.yyyy}";
+        }
+    }
+}
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace Програма
+{
+    public static class TaskStorage
+    {
+        private static readonly string TasksFilePath = "Записи.json";
+        private static readonly string ArchivedTasksFilePath = "Архівовані записи.json";
+        public static void SaveTasks(List<TaskModel> tasks)
+        {
+            try
+            {
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                string json = JsonSerializer.Serialize(tasks, options);
+                File.WriteAllText(TasksFilePath, json);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Помилка при збереженні записів:" + ex.Message);
+            }
+        }
+        public static List<TaskModel> LoadTasks()
+        {
+            try
+            {
+                if (File.Exists(TasksFilePath))
+                {
+                    string json = File.ReadAllText(TasksFilePath);
+                    return JsonSerializer.Deserialize<List<TaskModel>>(json);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Помилка при завантаженні записів" + ex.Message);
+            }
+
+            return new List<TaskModel>();
+        }
+        public static void SaveArchivedTasks(List<TaskModel> archivedTasks)
+        {
+            try
+            {
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                string json = JsonSerializer.Serialize(archivedTasks, options);
+                File.WriteAllText(ArchivedTasksFilePath, json);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Помилка при збереженні архіву: " + ex.Message);
+            }
+        }
+        public static List<TaskModel> LoadArchivedTasks()
+        {
+            try
+            {
+                if (File.Exists(ArchivedTasksFilePath))
+                {
+                    string json = File.ReadAllText(ArchivedTasksFilePath);
+                    return JsonSerializer.Deserialize<List<TaskModel>>(json);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Помилка при завантаженні архіву: " + ex.Message);
+            }
+            return new List<TaskModel>();
+        }
+    }
+}
+
